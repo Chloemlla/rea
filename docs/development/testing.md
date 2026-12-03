@@ -126,6 +126,10 @@ API dependency, and independent fixture compiler oracles keep their existing
 TypeScript versions.
 
 `npm run build:cached` compiles the CLI/MCP runtime and its packaged skill.
+On FreeBSD and other hosts without a Turborepo binary, `npm run build:direct`
+runs the same `metadata:check`, `compile`, and `artifacts:skills` stages
+directly without Turborepo; see
+[FreeBSD and other non-Turborepo source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#freebsd-and-other-non-turborepo-source-checkouts).
 The build also records `dist/mcp-catalog.json` from the canonical SDK
 registrations, including each tool's compact output advertisement, and binds
 it to the runtime with its SHA-256 digest. Target-free stdio MCP startup with
@@ -1538,6 +1542,9 @@ The PR falls back to the complete fast suite when it cannot decide:
 - a shared production boundary (`src/process/`, `src/filesystem/`,
   `src/contracts/tool*`, `src/server/createServer*`, `src/cli.ts`,
   `scripts/ci/`) changed;
+- the error classification (`src/domain/analysisError*`) changed. Boundary
+  tests pin the code, category and retry class a refusal reports without
+  importing it;
 - any other changed input is not traced, such as workflows, package metadata,
   build and test-runner scripts, untraced `scripts/lib/` consumers, or unmapped
   fixtures and data;
