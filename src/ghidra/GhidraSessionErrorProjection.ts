@@ -1,4 +1,5 @@
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
+import type { SelectorRecovery } from "../domain/selectorRecovery.js";
 import {
   MAX_GHIDRA_DECOMPILE_TIMEOUT_SECONDS,
   DEFAULT_GHIDRA_SIGNATURE_MAX_UTF16,
@@ -23,6 +24,7 @@ import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { GhidraRemoteError } from "./protocol.js";
 import { GHIDRA_RESTRICTED_TEMP_REMEDIATION } from "./GhidraTemporaryDirectory.js";
 import {
+  GHIDRA_PRE_SCRIPT_SETTINGS,
   ghidraMissingProgramNames,
   type GhidraLauncherFailure,
 } from "./GhidraDiagnostics.js";
@@ -93,6 +95,8 @@ export type GhidraProjectionLimits = Pick<
   | "ghidraStartupTimeoutMs"
   | "ghidraDecompileTimeoutSeconds"
   | "ghidraExistingProject"
+  | "ghidraDisabledAnalyzers"
+  | "ghidraAnalyzerOptions"
 >;
 
 /** Projection inputs: live configured limits and the program passed to `-process`. */
@@ -338,33 +342,81 @@ const projectPrimarySessionError = (
       failure.remoteCode === "procedure_ambiguous" ||
       failure.remoteCode === "file_offset_ambiguous")
   ) {
-    let recovery: string;
+    let recovery: SelectorRecovery;
     let relatedOperations: readonly string[];
     // The LC_MAIN entry hint names the procedure value to retry with.
     let relatedParameters: readonly string[] = [];
     switch (failure.remoteCode) {
       case "file_offset_unmapped":
-        recovery =
-          "Use inspect_native_load_image to inspect the admitted file's loaded mappings, then select an offset with an observed mapping. A missing mapping does not prove the file contains no relevant data.";
+        recovery = [
+          {
+            kind: "operations",
+            names: ["inspect_native_load_image"],
+            prefix: "Use ",
+            suffix:
+              " to inspect the admitted file's loaded mappings, then select an offset with an observed mapping. ",
+          },
+          {
+            kind: "text",
+            text: "A missing mapping does not prove the file contains no relevant data.",
+          },
+        ];
         relatedOperations = ["inspect_native_load_image"];
         break;
       case "file_offset_ambiguous":
-        recovery =
-          "Choose a space-qualified analysis address from the reported mappings, such as ram:0x1000. A bare 0x... selector falls back to file-offset lookup and can report this ambiguity again. Use inspect_native_load_image to inspect the loaded mappings and Ghidra's observed default address space; REA does not select one automatically.";
+        recovery = [
+          {
+            kind: "text",
+            text: "Choose a space-qualified analysis address from the reported mappings, such as ram:0x1000. A bare 0x... selector falls back to file-offset lookup and can report this ambiguity again. ",
+          },
+          {
+            kind: "operations",
+            names: ["inspect_native_load_image"],
+            prefix: "Use ",
+            suffix:
+              " to inspect the loaded mappings and Ghidra's observed default address space; REA does not select one automatically.",
+          },
+        ];
         relatedOperations = ["inspect_native_load_image"];
         break;
       case "procedure_ambiguous":
-        recovery =
-          "Choose an explicit procedure entry address from the reported candidates. Use list_procedures or search_procedures to inspect the current Ghidra inventory.";
+        recovery = [
+          {
+            kind: "text",
+            text: "Choose an explicit procedure entry address from the reported candidates. ",
+          },
+          {
+            kind: "operations",
+            names: ["list_procedures", "search_procedures"],
+            prefix: "Use ",
+            suffix: " to inspect the current Ghidra inventory.",
+          },
+        ];
         relatedOperations = ["list_procedures", "search_procedures"];
         break;
       default:
-        recovery =
-          (entryHint === undefined ? "" : `${entryHint} `) +
-          "Choose an observed name or address from the current Ghidra inventory; search_procedures or list_procedures reports them. An inventory miss leaves the function's presence in the artifact unknown." +
-          (source === "existing-project"
-            ? " The selected project's previous analysis completeness is unknown. To explicitly request a separate fresh import, start a new REA process without REA_GHIDRA_PROJECT_PATH and REA_GHIDRA_PROGRAM_NAME. That separate analysis excludes the selected project's annotations and other edits."
-            : "");
+        recovery = [
+          {
+            kind: "text",
+            text:
+              (entryHint === undefined ? "" : `${entryHint} `) +
+              "Choose an observed name or address from the current Ghidra inventory; ",
+          },
+          {
+            kind: "operations",
+            names: ["search_procedures", "list_procedures"],
+            prefix: "",
+            suffix: " reports them. ",
+          },
+          {
+            kind: "text",
+            text:
+              "An inventory miss leaves the function's presence in the artifact unknown." +
+              (source === "existing-project"
+                ? " The selected project's previous analysis completeness is unknown. To explicitly request a separate fresh import, start a new REA process without REA_GHIDRA_PROJECT_PATH and REA_GHIDRA_PROGRAM_NAME. That separate analysis excludes the selected project's annotations and other edits."
+                : ""),
+          },
+        ];
         relatedOperations = ["list_procedures", "search_procedures"];
         if (entryHint !== undefined) relatedParameters = ["procedure"];
     }
@@ -388,7 +440,7 @@ const projectPrimarySessionError = (
           : {}),
         userMessage: failure.message,
         conformsToInputContract: true,
-        remediationAction: recovery,
+        selectorRecovery: recovery,
       },
       [
         {
@@ -519,8 +571,18 @@ const projectPrimarySessionError = (
       {
         ...context,
         userMessage: failure.message,
-        remediationAction:
-          "Call list_documents for the open program's name, or omit document to use the current program, then retry.",
+        selectorRecovery: [
+          {
+            kind: "operations",
+            names: ["list_documents"],
+            prefix: "Call ",
+            suffix: " for the open program's name, or ",
+          },
+          {
+            kind: "text",
+            text: "omit document to use the current program, then retry.",
+          },
+        ],
         conformsToInputContract: true,
         related: { operations: ["list_documents"] },
       },
@@ -541,8 +603,27 @@ const projectPrimarySessionError = (
       {
         ...context,
         userMessage: failure.message,
-        remediationAction:
-          "Select an item the current Ghidra inventory reports (list_procedures, search_procedures, list_names or list_strings), then retry. A miss leaves its presence in the artifact unknown.",
+        selectorRecovery: [
+          {
+            kind: "text",
+            text: "Select an item the current Ghidra inventory reports",
+          },
+          {
+            kind: "operations",
+            names: [
+              "list_procedures",
+              "search_procedures",
+              "list_names",
+              "list_strings",
+            ],
+            prefix: " (",
+            suffix: ")",
+          },
+          {
+            kind: "text",
+            text: ", then retry. A miss leaves its presence in the artifact unknown.",
+          },
+        ],
         conformsToInputContract: true,
         related: {
           operations: [
@@ -613,6 +694,13 @@ const projectPrimarySessionError = (
           (observed) => observed.kind === "project_not_owned",
         );
   if (notOwned !== undefined) return notOwnedProject(notOwned.owner, context);
+  const rejected = output?.launcherFailures.find(
+    (observed) =>
+      observed.kind === "setting_rejected" &&
+      configuredPreScriptSetting(limits, observed.setting),
+  );
+  if (rejected?.kind === "setting_rejected")
+    return rejectedPreScriptSetting(rejected, context);
   const javaHomeSave = output?.launcherFailures.find(
     (observed) => observed.kind === "java_home_save_denied",
   );
@@ -704,6 +792,12 @@ const launcherFailuresSchema = z.object({
         owner: z.string().min(1),
       }),
       z.object({
+        kind: z.literal("setting_rejected"),
+        ...launcherFailureEvidence,
+        setting: z.enum(GHIDRA_PRE_SCRIPT_SETTINGS),
+        constraint: z.string().min(1),
+      }),
+      z.object({
         kind: z.literal("java_home_save_denied"),
         ...launcherFailureEvidence,
         path: z.string().min(1),
@@ -726,6 +820,49 @@ export const ghidraMissingProgramGuidance = (
     remediationAction:
       "Set REA_GHIDRA_PROGRAM_NAME to the exact name of a root program in the selected project, in the environment that starts REA (your shell or the MCP client's registration), then restart REA and open the target again. REA did not modify the project or fall back to a fresh import.",
   };
+};
+
+/** A refusal counts only for a setting this session passed to its pre-script. */
+const configuredPreScriptSetting = (
+  limits: GhidraProjectionLimits,
+  setting: (typeof GHIDRA_PRE_SCRIPT_SETTINGS)[number],
+): boolean => {
+  switch (setting) {
+    case "REA_GHIDRA_DISABLED_ANALYZERS":
+      return limits.ghidraDisabledAnalyzers !== undefined;
+    case "REA_GHIDRA_ANALYZER_OPTIONS":
+      return limits.ghidraAnalyzerOptions !== undefined;
+  }
+};
+
+/** Guidance for a setting a pre-analysis script refused for this program. */
+export const ghidraRejectedSettingGuidance = (
+  setting: (typeof GHIDRA_PRE_SCRIPT_SETTINGS)[number],
+  constraint: string,
+) => ({
+  constraint: `${setting} ${constraint}`,
+  remediationAction: `Correct or unset ${setting} in the environment that starts REA (your shell or the MCP client's registration), then restart REA and open the target again. Ghidra stopped before auto-analysis, so no analysis was produced with the rejected setting.`,
+});
+
+const rejectedPreScriptSetting = (
+  rejected: {
+    readonly setting: (typeof GHIDRA_PRE_SCRIPT_SETTINGS)[number];
+    readonly constraint: string;
+  },
+  context: {
+    readonly cause: GhidraSessionError;
+    readonly diagnostics: Readonly<Record<string, JsonValue>>;
+  },
+): ConfigurationError => {
+  const { constraint, remediationAction } = ghidraRejectedSettingGuidance(
+    rejected.setting,
+    rejected.constraint,
+  );
+  return new ConfigurationError(constraint, {
+    ...context,
+    settings: [{ setting: rejected.setting, constraint }],
+    remediationAction,
+  });
 };
 
 /** Guidance for a selected project whose recorded owner is another user. */
