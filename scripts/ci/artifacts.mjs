@@ -123,11 +123,20 @@ export function pullRequestBaseSha(run, repository) {
     run.pull_requests.length !== 1
   )
     return null;
-  const base = run.pull_requests[0].base;
-  return sameGitHubRepository(base?.repo?.full_name, repository) &&
-    SHA.test(base?.sha ?? "")
-    ? base.sha
-    : null;
+  const base = run.pull_requests[0]?.base;
+  const repo = base?.repo;
+  if (safeSha(base?.sha) === null) return null;
+  const named = repo?.full_name !== undefined;
+  if (named && !sameGitHubRepository(repo.full_name, repository)) return null;
+  if (!named || repo.id !== undefined) {
+    if (
+      !isGitHubId(repo?.id) ||
+      !isGitHubId(run.repository.id) ||
+      Number(repo.id) !== Number(run.repository.id)
+    )
+      return null;
+  }
+  return base.sha;
 }
 
 export function safeSha(value) {
@@ -413,7 +422,7 @@ function isEligibleStaticRun(run) {
     isRecord(run) &&
     run.status === "completed" &&
     isFailedConclusion(run.conclusion) &&
-    SHA.test(run.head_sha ?? "") &&
+    safeSha(run.head_sha) !== null &&
     typeof run.repository?.full_name === "string" &&
     run.workflowPath?.file === ".github/workflows/ci.yml"
   );

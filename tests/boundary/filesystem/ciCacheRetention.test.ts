@@ -720,3 +720,100 @@ it.each([
     expect(reads).toBe(0);
   },
 );
+
+it.each([
+  {
+    inventory: "another Turbo family",
+    second: "rea-portable-build-v2-Linux-X64-",
+    dedupeNpmDownloads: false,
+  },
+  {
+    inventory: "the npm download inventory",
+    second: "npm-download-",
+    dedupeNpmDownloads: true,
+  },
+])(
+  "aborts all retention when one cache ID also appears in $inventory",
+  async ({ second, dedupeNpmDownloads }) => {
+    const first = "rea-static-v1-Linux-X64-";
+    const firstFamily = { prefix: first, keepKey: first + "1" };
+    const inventories = new Map([
+      [first, [cache(1, first + "1", "2026-10-20T01:00:00Z")]],
+      [
+        second,
+        [1, 2, 3].map((id) =>
+          cache(
+            id,
+            dedupeNpmDownloads ? second + "Linux-x64-lock" : second + id,
+            "2026-10-20T0" + id + ":00:00Z",
+          ),
+        ),
+      ],
+    ]);
+    const deleted: number[] = [];
+    await expect(
+      retainCaches({
+        repository: "owner/rea",
+        families: dedupeNpmDownloads
+          ? [firstFamily]
+          : [firstFamily, { prefix: second }],
+        dedupeNpmDownloads,
+        request: async (_method, endpoint) => {
+          const prefix = new URL(
+            endpoint,
+            "https://example.test",
+          ).searchParams.get("key");
+          const actions_caches = inventories.get(prefix ?? "");
+          if (!actions_caches) throw new Error("Unexpected cache inventory");
+          return { total_count: actions_caches.length, actions_caches };
+        },
+        deleteCache: async (id) => {
+          deleted.push(id);
+        },
+      }),
+    ).rejects.toThrow("multiple cache families");
+    expect(deleted).toEqual([]);
+  },
+);
+
+it("distinguishes a cache ID containing 404 from an HTTP 404 on deletion", async () => {
+  const root = await createTestTempDirectory("rea-cache-delete-");
+  const gh = join(root, "gh");
+  const prefix = "rea-static-v1-Linux-X64-";
+  const entries = [14041, 2, 3].map((id, index) =>
+    cache(
+      id,
+      prefix + String(id),
+      new Date(Date.UTC(2026, 9, 20, index)).toISOString(),
+    ),
+  );
+  await writeFile(
+    gh,
+    `#!/bin/sh
+if [ "$3" = "GET" ]; then
+  echo '${JSON.stringify({ total_count: entries.length, actions_caches: entries })}'
+  exit 0
+fi
+echo "$GH_FAILURE" >&2
+exit 1
+`,
+  );
+  await chmod(gh, 0o755);
+  const invoke = (failure: string) =>
+    execFileSync("node", ["scripts/ci/cache-retention.mjs"], {
+      env: {
+        PATH: `${root}${delimiter}${process.env.PATH ?? ""}`,
+        CI_REPOSITORY: "owner/rea",
+        CACHE_PREFIX: prefix,
+        CACHE_KEEP_KEY: prefix + "3",
+        GH_FAILURE: failure,
+      },
+      encoding: "utf8",
+      stdio: "pipe",
+    });
+  expect(() => invoke("gh: Forbidden (HTTP 403)")).toThrow(/Forbidden/u);
+  expect(() => invoke("gh: Host not found")).toThrow(/Host not found/u);
+  expect(JSON.parse(invoke("gh: Not Found (HTTP 404)"))).toMatchObject({
+    families: [{ deleteCount: 1 }],
+  });
+});
