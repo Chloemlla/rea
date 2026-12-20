@@ -96,8 +96,10 @@ When the range is non-empty, extraction writes:
 | `descriptor-<index>-<name>.bin` | one complete stored descriptor, including its 16-byte header |
 
 Descriptor indexes start at zero. Names are `property`, `hashtree`, `hash`,
-`kernel-cmdline`, `chain-partition`, or `unknown`. Each child records its file
-offset, size, index, and exact tag in `android-vbmeta-descriptor` metadata.
+`kernel-cmdline`, `chain-partition`, or `unknown`. Each child occurrence
+records its file offset and size in `source_location` and `declared_size`; its
+`android-vbmeta-descriptor` metadata records the index, exact tag, tag name,
+and descriptor size.
 These bytes are copied from the carrier; decoded fields are not serialized
 back into a replacement descriptor. If a malformed descriptor stops the walk,
 the descriptors before it remain available as children alongside the header's
@@ -137,8 +139,12 @@ rea inspect-artifact ./vbmeta.img --json \
 
 Block sizes must be multiples of 64. A descriptor's `num_bytes_following` must
 be a multiple of 8, and every range must fit its block before those bytes are
-read. A declared image that ends past the file returns `unsupported_target`
-with `details.failure_kind` `truncated`; a structural mismatch uses the same
+read. A declared image that ends past the file, or an `AVB0` header cut before
+its 256 bytes, including a file that ends inside the magic, returns
+`unsupported_target` with `details.failure_kind`
+`truncated`, the failing structure's `offset` and `field` (`header` at offset
+0, or `image` at offset 256), and `details.available_bytes` and
+`details.required_bytes`; a structural mismatch uses the same
 code with `details.failure_kind` `malformed`. These refusals do not produce an empty
 successful inventory. The limitation that names unknown descriptor tags lists
 at most eight; this is a presentation bound, and every descriptor stays in the
