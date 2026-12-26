@@ -153,6 +153,8 @@
 - Run hosted Chrome runtime and source-map checks when their CDP provider, shared provider operations, connection, or target schema changes. [#740](https://github.com/morluto/rea/issues/740).
 - Run hosted Chrome browser checks when the HTTP fixture helper used by the request and network verifiers changes. [#740](https://github.com/morluto/rea/issues/740).
 
+- Name each instance of a CMSIS-SVD register array in `inspect_firmware_mmio` for split-immediate architectures, such as `CH0` and `CH1` for `CH%s`. Before, the first instance was named `CH%s` and the others had no register name. Thanks @keithdawson.
+
 - Keep CMSIS-SVD register expansion finite when a derived cluster refers to an ancestor, with ancestry storage proportional to nesting depth. [#23591](https://github.com/morluto/rea/pull/23591). Thanks @Unknown420-alt and @keithdawson.
 - Keep the interrupt name in a firmware vector table when multiple CMSIS-SVD peripherals agree on it. Leave the peripheral unspecified and report conflicting names as ambiguous. [#24617](https://github.com/morluto/rea/issues/24617). Thanks @AryanGurav106.
 - Identify the PE signature and COFF header, section table or mapped section that exceeds the file, including its offset and byte counts.
